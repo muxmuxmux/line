@@ -29,7 +29,9 @@ const (
 )
 
 type LineConnector struct {
-	Config          Config
+	Config Config
+	// OnContactStatus receives read-only status text from a verified contact response.
+	OnContactStatus func(*bridgev2.UserLogin, networkid.UserID, string, time.Time)
 	br              *bridgev2.Bridge
 	loginFinalizeMu sync.Mutex
 	directMedia     atomic.Bool

@@ -277,7 +277,7 @@ func (lc *LineClient) getContact(ctx context.Context, mid string) line.Contact {
 	})
 	if err == nil && res != nil && res.Contacts != nil {
 		if wrapper, ok := res.Contacts[mid]; ok {
-			lc.setCachedContact(mid, wrapper.Contact)
+			lc.cacheContactProfile(mid, wrapper.Contact)
 			return wrapper.Contact
 		}
 	}
@@ -298,6 +298,37 @@ func (lc *LineClient) getContact(ctx context.Context, mid string) line.Contact {
 	}
 
 	return line.Contact{Mid: mid, DisplayName: mid}
+}
+
+// FetchContactStatus reads the exact peer through the linked LINE account.
+func (lc *LineClient) FetchContactStatus(ctx context.Context, peer networkid.UserID) (string, error) {
+	mid := string(peer)
+	if !lc.IsLoggedIn() || !strings.HasPrefix(mid, "u") || mid == lc.Mid || mid == string(lc.UserLogin.ID) {
+		return "", fmt.Errorf("LINE contact profile is unavailable")
+	}
+	_, res, err := callLineResult(lc, ctx, func(client *line.Client) (*line.ContactsResponse, error) {
+		return client.GetContactsV2([]string{mid})
+	})
+	if err != nil {
+		return "", err
+	}
+	if res != nil {
+		if wrapper, ok := res.Contacts[mid]; ok && wrapper.Contact.Mid == mid {
+			lc.setCachedContact(mid, wrapper.Contact)
+			return wrapper.Contact.StatusMessage, nil
+		}
+	}
+	return "", fmt.Errorf("LINE did not return the requested contact profile")
+}
+
+func (lc *LineClient) cacheContactProfile(mid string, contact line.Contact) {
+	lc.setCachedContact(mid, contact)
+	if mid == "" || contact.Mid != mid || mid == lc.Mid || mid == string(lc.UserLogin.ID) {
+		return
+	}
+	if connector, ok := lc.UserLogin.Bridge.Network.(*LineConnector); ok && connector.OnContactStatus != nil {
+		connector.OnContactStatus(lc.UserLogin, makeUserID(mid), contact.StatusMessage, time.Now())
+	}
 }
 
 // setCachedContact stores a contact in the cache under lc.cacheMu.
@@ -394,7 +425,7 @@ func (lc *LineClient) SearchUsers(ctx context.Context, query string) ([]*bridgev
 			if c.Mid == "" {
 				continue
 			}
-			lc.setCachedContact(c.Mid, c)
+			lc.cacheContactProfile(c.Mid, c)
 			name := strings.ToLower(c.EffectiveDisplayName())
 			if lowerQuery == "" || strings.Contains(name, lowerQuery) {
 				if r := lc.midToResolveIdentifier(ctx, c.Mid); r != nil {
@@ -438,7 +469,7 @@ func (lc *LineClient) GetContactList(ctx context.Context) ([]*bridgev2.ResolveId
 			if wrapper.Contact.Mid == "" {
 				continue
 			}
-			lc.setCachedContact(mid, wrapper.Contact)
+			lc.cacheContactProfile(mid, wrapper.Contact)
 			if r := lc.midToResolveIdentifier(ctx, mid); r != nil {
 				results = append(results, r)
 			}
